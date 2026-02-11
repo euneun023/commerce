@@ -1,0 +1,20 @@
+api:
+  replicaCount: 1
+  image:
+    repository: real/api-server
+    pullPolicy: IfNotPresent
+  env:
+    datasource:
+      host: mariadb
+      username: realUser
+      password: <REDACTED>
+      database: commerce
+
+mariadb:
+  enabled: false # RDS 등 사용
+  env:
+    datasource:
+      rootPassword: <REDACTED>
+ingress:
+  enabled: true
+  host: commerce.com
