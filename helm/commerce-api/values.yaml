@@ -35,37 +35,22 @@ api:
 
 #mariadb
 mariadb:
-  replicaCount: 1
-  enabled: true
+  fullnameOverride: "mariadb"
+  architecture: standalone
 
-  image:
-    repository: mariadb
-    tag: "10.6"
+  auth:
+    database: commerce
+    rootPassword: "<REDACTED>"
 
-  containerPort: 3306
-
-  env:
-    datasource:
-      database: commerce
-      rootPassword: <REDACTED>
-
-  persistence:
-    enabled: true
-    size: 1Gi
-    accessModes: 
-      - ReadWriteOnce
-
-  service:
-    name: mariadb
-    protocol: TCP
-    port: 3306
-    targetPort: 3306
+  primary:
+    persistence:
+      size: 1Gi
 
 ingress:
   enabled: true
   name: commerce-ingress
-  host: commerce.com
   path: / 
+  host: commerce.com
   pathType: Prefix
   
   backendServiceName: api-svc
