@@ -3,7 +3,7 @@ api:
   replicaCount: 1
   rollme: "v1"
   image:
-    repository: api-server
+    repository: <AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/api-server:latest
     pullPolicy: Always
 
   containerPort: 8080    
@@ -45,13 +45,13 @@ mariadb:
 
   primary:
     persistence:
-      size: 2Gi
+      size: 1Gi
 
 ingress:
   enabled: true
   name: commerce-ingress
-  host: commerce.com
   path: / 
+  host: commerce.com
   pathType: Prefix
   
   backendServiceName: api-svc
