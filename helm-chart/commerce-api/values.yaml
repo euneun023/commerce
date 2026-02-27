@@ -1,9 +1,11 @@
 
 api:
   replicaCount: 1
+  rollme: "v1"
   image:
-    repository: api-server
-    pullPolicy: Never
+    repository: <AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/api-server
+    tag: latest
+    pullPolicy: Always
 
   containerPort: 8080    
 
@@ -39,21 +41,24 @@ mariadb:
   architecture: standalone
 
   auth:
-    database: commerce_real
+    database: commerce
     rootPassword: "<REDACTED>"
 
   primary:
     persistence:
-      size: 5Gi
-    resources:
-      limits:
-        cpu: 1000m
-        memory: 2Gi
+      enabled: true
+      storageClass: "gp3"
+      size: 1Gi
+      accessModes:
+        - ReadWriteOnce
 
 ingress:
   enabled: true
+  className: "alb"
+  annotations: 
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
   name: commerce-ingress
-  host: commerce.com
   path: / 
   pathType: Prefix
   
