@@ -1,0 +1,10 @@
+grafana:
+  adminPassword: <REDACTED>
+  service:
+    type: ClusterIP
+
+  prometheus:
+    service:
+      type: ClusterIP
+    prometheusSpec:
+      serviceMonitorSelectorNilUsesHelmValues: false
