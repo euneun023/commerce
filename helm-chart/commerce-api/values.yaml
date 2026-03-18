@@ -4,7 +4,7 @@ api:
   rollme: "v1"
   image:
     repository: <AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/commerce-api
-    tag: "ffd7fbe"
+    tag: "bd210de"
     pullPolicy: Always
 
   containerPort: 8080    
