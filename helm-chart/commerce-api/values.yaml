@@ -3,8 +3,8 @@ api:
   replicaCount: 1
   rollme: "v1"
   image:
-    repository: <AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/commerce/commerce
-    tag: "bd210de"
+    repository: <AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/commerce-api
+    tag: "55dd826"
     pullPolicy: Always
 
   containerPort: 8080    
