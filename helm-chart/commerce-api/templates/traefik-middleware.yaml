@@ -26,4 +26,4 @@ metadata:
 spec:
   ipAllowList:
     sourceRange:
-      - "<REDACTED_IP_ba547e>/32"
+      - "<REDACTED_IP_1727d0>/32"
