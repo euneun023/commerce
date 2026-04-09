@@ -75,16 +75,20 @@ mariadb:
         memory: 512Mi
 
 ingress:
-  enabled: true
+  enabled: false
   className: "alb"
   annotations: 
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/target-type: ip
+    #alb.ingress.kubernetes.io/scheme: internet-facing
+    #alb.ingress.kubernetes.io/target-type: ip
   name: commerce-ingress
-  host: ""
+  host: "commerce.example.com"
   path: / 
   pathType: Prefix
   
   backendServiceName: api-svc
   backendServicePort: 8080  
 
+  tls:
+    - hosts:
+        - commerce.example.com
+      secretName: commerce-example-com
