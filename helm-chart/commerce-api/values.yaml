@@ -92,3 +92,6 @@ ingress:
     - hosts:
         - commerce.example.com
       secretName: commerce-example-com
+
+loadTest:
+  enabled: false
