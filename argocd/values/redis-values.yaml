@@ -7,7 +7,8 @@ image:
 
 auth:
   enabled: true
-  password: "<REDACTED>"
+  existingSecret: commerce-redis-secret
+  existingSecretPasswordKey: redis-password
 
 master:
   persistence:
