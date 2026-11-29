@@ -32,7 +32,7 @@
 - **문제**: HTTPS 강제, rate limit, IP allowlist를 선언적으로 관리.
 - **대안**: ALB Ingress + WAF(관리형이지만 WAF 비용, 규칙이 AWS 콘솔/IaC로 분산).
 - **선택**: NLB(instance target) → Traefik, Middleware CRD(`redirect-https`, `api-ratelimit`, `office-only`).
-- **단점**: NLB instance 모드에서 원본 IP가 보존되지 않을 수 있어 allowlist 판단이 부정확(PR #9에 기록). `externalTrafficPolicy: Local` 또는 Proxy Protocol 필요.
+- **단점**: NLB instance 모드에서는 원본 IP가 보존되지 않음 — 실제로 IP AllowList를 켜자 허용해야 할 사무실 IP도 403이 되어 되돌림([사례 6](troubleshooting.md#6-traefik-httpsrate-limitip-allowlist-적용-기록)). `externalTrafficPolicy: Local` 또는 Proxy Protocol 필요.
 
 ## ADR-5. 클러스터 내부 MariaDB/Redis (vs RDS/ElastiCache)
 

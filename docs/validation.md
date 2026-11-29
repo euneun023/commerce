@@ -28,4 +28,5 @@
 
 - GitHub Actions: 총 174회 실행. 최근 100건 중 CI 60/60 성공, CD 39/40 성공(2026-04-03 ~ 2026-08-26).
 - PR #6: Prometheus target UP, `http_request_total` 조회, Grafana 시각화 확인.
-- PR #9: HTTPS 접속, rate limit 429, IP allowlist 403 확인.
+- PR #9(원본, 비공개 보관): HTTPS 접속, rate limit 429 확인. IP allowlist는 허용 대상 IP까지 403이 되어 되돌림([사례 6](troubleshooting.md#6-traefik-httpsrate-limitip-allowlist-적용-기록)).
+- 당시 캡처: [evidence.md](evidence.md)

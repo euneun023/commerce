@@ -27,7 +27,7 @@
 | Medium | `/slow-test`, `/error-test` 엔드포인트가 외부 공개 | 테스트 프로파일 한정 또는 내부 전용 경로 |
 | Medium | ArgoCD 서버 LB 어노테이션 internet-facing(현재 Service type ClusterIP) | 사용 시 SSO·IP 제한 |
 | Low | GitHub Actions를 태그(`@v4`)로 고정 | 커밋 SHA 고정 + Dependabot |
-| Low | Traefik IP allowlist가 NLB 뒤 원본 IP를 못 볼 수 있음 | `externalTrafficPolicy: Local` 또는 Proxy Protocol |
+| Low | Traefik IP allowlist가 NLB 뒤 원본 IP를 보지 못함(실제 확인, 현재 미적용) | `externalTrafficPolicy: Local` 또는 Proxy Protocol |
 
 ## 3. 저장소 위생
 
