@@ -8,11 +8,15 @@
 |---|---|
 | IaC로 VPC/EKS/애드온 일괄 프로비저닝 | [`terraform/00-module`](terraform/00-module) |
 | GitOps 배포 자동화 (이미지 태그 자동 커밋 → ArgoCD auto-sync) | [`cd.yml`](.github/workflows/cd.yml), [`argocd/apps/helm`](argocd/apps/helm), Actions 실행 기록(CD 40회 중 39회 성공, 최근 100건 기준) |
-| 노드·파드 오토스케일링 문제 분석 (ENI `maxPods`, requests 기반 스케줄링) | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| 노드·파드 오토스케일링 문제 분석 (ENI `maxPods`, requests 기반 스케줄링) | [장애 원인 분석 및 해결 사례](docs/troubleshooting.md) |
 | 관측성 (커스텀 메트릭, 알림 규칙, 로그 수집) | [`CustomMetrics.java`](src/main/java/com/example/commerce/global/CustomMetrics.java), [`prometheus-rule.yaml`](helm-chart/commerce-api/templates/prometheus-rule.yaml) |
-| GitOps 회귀 탐지·재발 방지 (Helm 렌더링 가드) | [docs/troubleshooting.md#7](docs/troubleshooting.md#7-메인-api-리소스가-렌더링되지-않음-helm-기본값-누락) |
+| GitOps 회귀 탐지·재발 방지 (Helm 렌더링 가드) | [Helm 렌더링 회귀 분석](docs/troubleshooting.md#7-메인-api-리소스가-렌더링되지-않음-helm-기본값-누락-이번-감사에서-발견) |
 
-**대표 문제 해결 사례** — 부하 테스트 중 CPU/메모리 여유가 있는데도 `Too many pods`로 Pod가 Pending → EKS VPC CNI의 ENI당 IP 수 제한이 Node당 Pod 수 상한을 결정한다는 점을 확인 → `ENABLE_PREFIX_DELEGATION` + kubelet `maxPods` 조정 ([상세](docs/troubleshooting.md#2-pod-pending--too-many-pods-eni-기반-파드-수-제한)).
+**대표 문제 해결 사례** — 부하 테스트 중 CPU/메모리 여유가 있는데도 `Too many pods`로 Pod가 Pending → EKS VPC CNI의 ENI당 IP 수 제한이 Node당 Pod 수 상한을 결정한다는 점을 확인 → `ENABLE_PREFIX_DELEGATION` + kubelet `maxPods` 조정.
+
+[장애 원인 분석 및 해결 사례 더 보기 →](docs/troubleshooting.md#2-pod-pending--too-many-pods-eni-기반-파드-수-제한-기록) — 이 사례를 포함해 노드 등록 실패, HPA·Karpenter 확장, Helm 렌더링 회귀 등 9건
+
+**상세 기술 문서**: [아키텍처](docs/architecture.md) · [기술 선택](docs/engineering-decisions.md) · [장애 사례](docs/troubleshooting.md) · [신뢰성](docs/reliability.md) · [보안](docs/security.md) · [비용](docs/cost-optimization.md) · [검증](docs/validation.md)
 
 ---
 
@@ -64,7 +68,7 @@ flowchart LR
 
 - 데이터 계층은 **클러스터 내부 MariaDB(standalone)** 와 **Redis(standalone)** 입니다. RDS/ElastiCache·Read Replica는 **구현하지 않았습니다.**
 - Terraform은 로컬에서 수동 `apply`합니다(state는 로컬, remote backend 미적용).
-- 상세: [docs/architecture.md](docs/architecture.md)
+- [인프라 구성 및 아키텍처 상세 →](docs/architecture.md)
 
 ## 2. 요청·배포 흐름
 
@@ -83,7 +87,7 @@ flowchart LR
 | Ingress | Traefik(IngressRoute, Middleware) | ALB Ingress | RateLimit/IP AllowList를 CRD로 관리 ↔ NLB 뒤 원본 IP 보존 이슈 |
 | 데이터 | 클러스터 내부 MariaDB/Redis | RDS, ElastiCache | 비용 절감·학습 목적 ↔ 백업/HA/페일오버 직접 책임 |
 
-상세 비교와 사후 분석은 [docs/engineering-decisions.md](docs/engineering-decisions.md).
+[기술 선택 이유 및 대안 비교 →](docs/engineering-decisions.md)
 
 ## 4. 기능·검증 상태
 
@@ -91,28 +95,29 @@ flowchart LR
 |---|---|---|
 | Terraform VPC/EKS/Karpenter/ArgoCD/Traefik/cert-manager | 구현·실제 apply 이력 있음 | 과거 커밋된 tfstate에 EKS·NAT·노드그룹 리소스 기록(현재 클러스터 존재 여부는 미확인) |
 | GitHub Actions → ECR → ArgoCD | 운영(실행 기록 있음) | Actions 174회 실행, 최근 100건 중 CD 39/40 성공 |
-| HPA + Karpenter | 구현·부하 테스트 중 동작 확인(정성) | [troubleshooting #2, #3](docs/troubleshooting.md) |
+| HPA + Karpenter | 구현·부하 테스트 중 동작 확인(정성) | [ENI 파드 제한·HPA–Karpenter 분석](docs/troubleshooting.md#2-pod-pending--too-many-pods-eni-기반-파드-수-제한-기록) |
 | Prometheus/Grafana/Alertmanager→Slack, Loki/Promtail | 구현 | PR #6(target UP, 메트릭 조회 확인), PR #8 |
 | Traefik HTTPS·RateLimit·IP AllowList | 구현·동작 확인 | PR #9(429, 403 응답 확인) |
 | k6 부하 테스트 | 스크립트 구현, **결과 수치 미기록** | [`load-test/k6-ramp-test.js`](load-test/k6-ramp-test.js) |
-| Spot 인스턴스 중단 대응 | **불완전** — SQS 큐만 생성, EventBridge 규칙·SQS 권한 없음 | [docs/reliability.md](docs/reliability.md#spot-중단-대응) |
+| Spot 인스턴스 중단 대응 | **불완전** — SQS 큐만 생성, EventBridge 규칙·SQS 권한 없음 | [Spot 중단 대응 분석](docs/reliability.md#3-spot-중단-대응) |
 | Helm 환경별 values(dev/prod) | 파일만 존재, **ArgoCD는 `values.yaml`만 사용** | [`commerce-app.yaml`](argocd/apps/helm/commerce-app.yaml) |
-| SLI/SLO | **SLO 미정의**, 알림 임계값(5xx>5%, p95>200ms)만 존재 | [docs/reliability.md](docs/reliability.md) |
+| SLI/SLO | **SLO 미정의**, 알림 임계값(5xx>5%, p95>200ms)만 존재 | [SLI/SLO 현황](docs/reliability.md#1-sli--slo-현황) |
 | RDS Read Replica, Redis 장애·Replica 지연 시나리오 | **미구현·미수행** | — |
-| 신규 노드 등록 실패 | **원인 범위 축소까지, 해결 미검증** | [troubleshooting #1](docs/troubleshooting.md) |
+| 신규 노드 등록 실패 | **원인 범위 축소까지, 해결 미검증** | [노드 등록 실패 분석](docs/troubleshooting.md#1-karpenter가-만든-ec2가-node로-등록되지-않음-미해결) |
 
 ## 5. CI/CD 및 운영 자동화
 
 - **CI** (`ci.yml`): `./gradlew build`(단위 테스트 포함) → Docker 빌드 → `helm lint` + **API 워크로드 렌더링 가드**.
 - **CD** (`cd.yml`): (공개 저장소에서는 저장소 변수 `ENABLE_CD=true`일 때만 실행) 브랜치별 `concurrency` 직렬화 → 빌드·테스트 → ECR push → `api.image.tag`만 치환 후 커밋(`[skip ci]` + `paths-ignore`로 루프 방지).
 - **Teardown** (`destroy-first.sh`): Kubernetes 컨트롤러가 만든 NLB/ENI를 먼저 정리한 뒤 `terraform destroy`.
+- [CI/CD 및 배포 자동화 과정 →](docs/architecture.md#4-gitops)
 
 ## 6. 보안·비용 요약
 
 - Secret은 Helm에 평문으로 두지 않고 `existingSecret`으로 참조, Slack webhook은 `api_url_file`로 Secret 마운트.
 - `/actuator` 외부 차단, health 상세는 `when-authorized`, 메트릭 라벨 cardinality 제한.
 - 비용: NAT Gateway 1개(single NAT), t3 계열, Spot 허용, 데이터 계층 클러스터 내부 운영. 단, single NAT는 AZ 장애 시 SPOF.
-- 남은 과제(OIDC 전환, IRSA 최소 권한, remote state 등): [docs/security.md](docs/security.md), [docs/cost-optimization.md](docs/cost-optimization.md)
+- 남은 과제(OIDC 전환, IRSA 최소 권한, remote state 등): [보안 설계 및 개선 과제](docs/security.md) · [비용 최적화 결정과 트레이드오프](docs/cost-optimization.md)
 
 ## 7. 테스트·검증
 
@@ -123,7 +128,7 @@ helm lint helm-chart/commerce-api -f helm-chart/commerce-api/values.yaml
 helm template commerce helm-chart/commerce-api -f helm-chart/commerce-api/values.yaml | grep -E 'name: api-(deploy|svc|hpa)'
 ```
 
-검증 결과와 미검증 항목: [docs/validation.md](docs/validation.md)
+[테스트 및 검증 결과 확인 →](docs/validation.md) — 실행한 검증과 실행하지 못한 항목
 
 ## 8. 실행 방법
 
