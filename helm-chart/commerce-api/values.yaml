@@ -1,5 +1,8 @@
 
 api:
+  # api-deploy/api-svc/api-hpa 템플릿이 이 값을 조건으로 사용합니다.
+  # 누락되면 메인 API 리소스가 렌더링되지 않습니다(values.load-test.yaml만 false로 지정).
+  enabled: true
   replicaCount: 1
   rollme: "v1"
   image:
@@ -102,6 +105,9 @@ loadTest:
 
 traefik:
   enabled: true
+  # office-only(ipAllowList) 미들웨어 대상 CIDR. 비어 있으면 미들웨어를 만들지 않습니다.
+  # 실제 사무실/관리자 IP는 공개 저장소가 아닌 별도 values 파일 또는 ArgoCD 파라미터로 주입합니다.
+  officeAllowList: []
 
 
 certificate:
@@ -112,4 +118,7 @@ serviceMonitor:
 
 prometheusRule:
   enabled: true
+  # Slack 연동 확인용 상시 발화(vector(1)) 알림. 확인할 때만 true로 켭니다.
+  testAlert:
+    enabled: false
 

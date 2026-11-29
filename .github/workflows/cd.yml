@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# 같은 브랜치에서 CD가 동시에 실행되면 values.yaml 태그 커밋이 서로 충돌(push reject)할 수 있어 직렬화합니다.
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
@@ -31,8 +36,8 @@ jobs:
           java-version: "17"
       - name: Make gradlew executable
         run: chmod +x gradlew
-      - name: Run tests
-        run: ./gradlew build -x test
+      - name: Build and run unit tests
+        run: ./gradlew build
       - name: Set image tag
         run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> $GITHUB_ENV
 
@@ -61,7 +66,9 @@ jobs:
 
       - name: Update Helm values image.tag
         run: |
-          sed -i -E "s|(^[[:space:]]*tag:[[:space:]]*).*$|\1\"$IMAGE_TAG\"|g" "$VALUES_FILE"
+          # api.image.tag(4칸 들여쓰기)만 치환합니다. 다른 블록의 tag 키가 함께 바뀌지 않도록 범위를 좁혔습니다.
+          sed -i -E "s|^(    tag:[[:space:]]*).*$|\1\"$IMAGE_TAG\"|" "$VALUES_FILE"
+          grep -n '^    tag:' "$VALUES_FILE"
       - name: Commit and Push values file
         run: |
           git add "$VALUES_FILE"

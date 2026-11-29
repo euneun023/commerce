@@ -1,211 +1,164 @@
-# commerce
+# commerce — EKS GitOps 인프라 구축·운영 실습 프로젝트
 
-Spring Boot 기반 커머스 API를 AWS EKS 위에 GitOps 방식으로 배포하는 DevOps 포트폴리오 프로젝트입니다.
-애플리케이션 코드보다 **인프라 프로비저닝(Terraform) → CI/CD(GitHub Actions) → GitOps 배포(ArgoCD) → 관측(Prometheus/Grafana/Loki)** 로 이어지는 전체 파이프라인 구축에 초점을 두었습니다.
+> Spring Boot API 하나를 **Terraform으로 만든 AWS EKS** 위에 **GitHub Actions → ECR → ArgoCD(GitOps)** 로 배포하고,
+> **Karpenter/HPA 오토스케일링, Prometheus·Grafana·Loki 관측, Traefik·cert-manager TLS** 까지 직접 구성한 개인 인프라 프로젝트입니다.
+> 애플리케이션 기능보다 **인프라 설계 → 배포 자동화 → 장애 분석 → 재발 방지** 과정을 기록하는 데 목적이 있습니다.
 
-## 프로젝트 개요
-
-- Spring Boot로 만든 간단한 커머스 API(상품 조회, 헬스체크, DB 체크, Redis 캐시)를 예제 워크로드로 사용하고, 그 주변의 인프라/배포/관측 체계를 직접 구축했습니다.
-- `terraform/00-module`이 VPC, EKS, Karpenter, ArgoCD, cert-manager, Traefik, AWS Load Balancer Controller 등 클러스터와 애드온 전체를 프로비저닝합니다.
-- 애플리케이션 배포는 GitHub Actions가 이미지를 빌드해 ECR에 푸시하고 Helm values 파일을 갱신하면, ArgoCD가 이를 감지해 자동 동기화하는 **GitOps 흐름**으로 구성했습니다.
-- 모니터링/로깅(kube-prometheus-stack, Loki, Promtail, Slack 알림)과 k6 기반 부하테스트 환경(`load-test` 전용 네임스페이스)까지 별도로 구성해, 운영 관점의 장애 대응·튜닝 경험을 담았습니다.
-- 최근에는 운영 구조 재정비, Secret 관리 구조 정리, GitOps 배포 기준 브랜치 정리 작업을 진행했습니다.
-
-## 기술 구성표
-
-| 영역 | 기술 |
+| 핵심 역량 | 근거 |
 |---|---|
-| Application | Java 17, Spring Boot 3.5.10, Spring Data JPA, Spring Cache(Redis), Spring Actuator + Micrometer(Prometheus), MariaDB JDBC |
-| CI | GitHub Actions (`ci.yml`) — Gradle 빌드/테스트, Docker 빌드 검증 |
-| CD | GitHub Actions (`cd.yml`) — Docker 이미지 빌드 → ECR 푸시 → Helm `values.yaml` 이미지 태그 자동 커밋 |
-| Container | Docker multi-stage build (`eclipse-temurin:17-jdk`) |
-| GitOps | ArgoCD (Helm 기반 Application 6종: commerce, commerce-load-test, monitoring, loki, promtail, redis) |
-| IaC | Terraform (`terraform-aws-modules/eks` ~20.0, VPC 모듈, `helm_release` 리소스로 ArgoCD/cert-manager/Traefik/Karpenter/metrics-server 설치) |
-| K8s 애드온 | Karpenter(오토스케일링), AWS Load Balancer Controller, metrics-server, EBS CSI Driver, cert-manager, Traefik |
-| Ingress/TLS | Traefik IngressRoute + cert-manager `ClusterIssuer`(Let's Encrypt prod/staging) |
-| Observability | kube-prometheus-stack(Prometheus/Grafana/Alertmanager), Loki + Promtail, 커스텀 `PrometheusRule`/`ServiceMonitor`, Alertmanager → Slack 알림 |
-| Data | MariaDB(Bitnami 서브차트 25.0.6), Redis(bitnamilegacy, 19.6.4) |
-| 부하테스트 | k6 부하테스트 스크립트(`load-test/k6-ramp-test.js`), 전용 `load-test` 네임스페이스/HPA/PDB |
+| IaC로 VPC/EKS/애드온 일괄 프로비저닝 | [`terraform/00-module`](terraform/00-module) |
+| GitOps 배포 자동화 (이미지 태그 자동 커밋 → ArgoCD auto-sync) | [`cd.yml`](.github/workflows/cd.yml), [`argocd/apps/helm`](argocd/apps/helm), Actions 실행 기록(CD 40회 중 39회 성공, 최근 100건 기준) |
+| 노드·파드 오토스케일링 문제 분석 (ENI `maxPods`, requests 기반 스케줄링) | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| 관측성 (커스텀 메트릭, 알림 규칙, 로그 수집) | [`CustomMetrics.java`](src/main/java/com/example/commerce/global/CustomMetrics.java), [`prometheus-rule.yaml`](helm-chart/commerce-api/templates/prometheus-rule.yaml) |
+| GitOps 회귀 탐지·재발 방지 (Helm 렌더링 가드) | [docs/troubleshooting.md#7](docs/troubleshooting.md#7-메인-api-리소스가-렌더링되지-않음-helm-기본값-누락) |
 
-## 배포 흐름
+**대표 문제 해결 사례** — 부하 테스트 중 CPU/메모리 여유가 있는데도 `Too many pods`로 Pod가 Pending → EKS VPC CNI의 ENI당 IP 수 제한이 Node당 Pod 수 상한을 결정한다는 점을 확인 → `ENABLE_PREFIX_DELEGATION` + kubelet `maxPods` 조정 ([상세](docs/troubleshooting.md#2-pod-pending--too-many-pods-eni-기반-파드-수-제한)).
 
-1. **CI** (`.github/workflows/ci.yml`): `dev`, `feature/**` 브랜치 푸시 및 `dev`로의 PR에서 Gradle 빌드(`build -x test`)와 Docker 빌드 검증을 수행합니다(푸시는 하지 않음).
-2. **CD** (`.github/workflows/cd.yml`): `dev`, `main` 브랜치 푸시 시
-   - Gradle 빌드 → Docker 이미지 빌드 → `GITHUB_SHA` 앞 7자리를 태그로 ECR에 푸시
-   - `sed`로 `helm-chart/commerce-api/values.yaml`의 `image.tag`를 새 태그로 치환
-   - `github-actions[bot]` 계정으로 값 파일을 같은 브랜치에 커밋 후 `git push` (커밋 메시지에 `[skip ci]`를 붙이고, 워크플로우 자체도 `values.yaml` 변경은 트리거에서 제외해 무한 루프를 방지)
-3. **GitOps 동기화**: ArgoCD(Terraform으로 설치, `argocd.tf`)가 `argocd/apps/helm/*.yaml`의 Application 매니페스트를 `automated: {prune: true, selfHeal: true}`로 계속 감시합니다. 2번 단계에서 `values.yaml`이 바뀌면 ArgoCD가 이를 감지해 Helm 차트를 재렌더링하고 EKS에 롤아웃합니다.
-4. **인프라 레이어**: VPC/EKS/Karpenter/ALB Controller/cert-manager/Traefik/ArgoCD 자체는 GitHub Actions에 포함되지 않고 `terraform/00-module`을 통해 별도로(수동) `terraform apply` 합니다.
-5. **인그레스/TLS**: Traefik `IngressRoute`(web → `redirect-https` 미들웨어, websecure → `api-ratelimit` 미들웨어)가 `commerce.example.com`로 들어오는 트래픽을 `api-svc`로 라우팅하고, cert-manager `ClusterIssuer`(`letsencrypt-prod`)가 HTTP-01 챌린지로 TLS 인증서를 발급합니다.
+---
 
-## Secret 관리
+## 1. 아키텍처 (실제 구현 기준)
 
-Helm chart에 평문 비밀번호를 두지 않고, 클러스터에 미리 만들어 둔 Kubernetes Secret을 `existingSecret`으로 참조하는 구조입니다. Bitnami MariaDB/Redis, kube-prometheus-stack(Grafana)는 각각 `existingSecret` 관련 필드명이 달라 실제 사용 중인 chart 버전의 values를 확인해서 맞췄습니다.
+```mermaid
+flowchart LR
+  dev[Developer] -->|git push dev/main| gh[GitHub]
+  subgraph GHA[GitHub Actions]
+    ci[CI: gradle build + unit test<br/>docker build, helm lint/guard]
+    cd[CD: build → ECR push →<br/>values.yaml image.tag 커밋]
+  end
+  gh --> ci
+  gh --> cd
+  cd -->|push image| ecr[(Amazon ECR)]
+  cd -->|"commit image tag (skip ci)"| gh
 
-### MariaDB (Bitnami MariaDB 25.0.6)
+  subgraph AWS[AWS ap-northeast-2 · Terraform 관리]
+    subgraph VPC[VPC 10.10.0.0/16 · 2 AZ]
+      subgraph pub[Public Subnet x2]
+        nlb[NLB<br/>AWS LB Controller]
+        nat[NAT Gateway x1]
+      end
+      subgraph priv[Private Subnet x2]
+        subgraph EKS[EKS 1.31]
+          argo[ArgoCD]
+          traefik[Traefik<br/>IngressRoute·RateLimit]
+          api[commerce-api<br/>Deployment + HPA]
+          maria[(MariaDB<br/>Bitnami StatefulSet)]
+          redis[(Redis<br/>Bitnami standalone)]
+          mon[kube-prometheus-stack<br/>Loki · Promtail]
+          karp[Karpenter]
+          cm[cert-manager]
+        end
+      end
+    end
+  end
+  argo -->|watch main| gh
+  argo -->|sync Helm| api
+  ecr -->|pull| api
+  user[Client] -->|HTTPS| nlb --> traefik --> api
+  api --> redis
+  api --> maria
+  mon -->|scrape /actuator/prometheus| api
+  mon -->|Slack 알림| slack[Slack]
+  karp -->|EC2 생성 spot/on-demand| priv
+  cm -->|Let's Encrypt HTTP-01| traefik
+```
 
-- Secret: `commerce-db-secret` (namespace: `commerce`)
-- key: `mariadb-root-password` (`auth.existingSecret` 사용 시 root password key 이름은 chart에서 고정)
+- 데이터 계층은 **클러스터 내부 MariaDB(standalone)** 와 **Redis(standalone)** 입니다. RDS/ElastiCache·Read Replica는 **구현하지 않았습니다.**
+- Terraform은 로컬에서 수동 `apply`합니다(state는 로컬, remote backend 미적용).
+- 상세: [docs/architecture.md](docs/architecture.md)
+
+## 2. 요청·배포 흐름
+
+1. **요청**: Client → NLB(AWS LB Controller가 Traefik Service로 생성) → Traefik `websecure` → `api-ratelimit`(평균 20 rps, burst 40) → `api-svc` → Pod.
+   `/actuator/*` 는 외부 IngressRoute에서 제외되고 Prometheus는 클러스터 내부 Service로 수집합니다.
+2. **캐시**: `GET /dbz` → `@Cacheable("productCount")`(Redis, TTL 60s) → 미스 시 MariaDB `count()` + `db_query_latency_seconds` 기록.
+3. **배포**: `main` push → CD가 이미지 빌드·ECR push → `values.yaml`의 `api.image.tag`를 커밋 SHA로 갱신·커밋 → ArgoCD(`automated: prune, selfHeal`)가 변경 감지 후 롤아웃.
+
+## 3. 기술 선택 이유 (요약)
+
+| 문제 | 선택 | 고려한 대안 | 트레이드오프 |
+|---|---|---|---|
+| 클러스터·애드온 재현성 | Terraform + `terraform-aws-modules` | eksctl, 콘솔 수동 | 모듈 버전 업그레이드 시 파급이 큼, state 관리 필요 |
+| 배포 상태 일치 | ArgoCD GitOps | Actions에서 `helm upgrade` 직접 실행 | 클러스터 자격증명을 CI에 주지 않아도 됨 ↔ 태그 커밋으로 Git 이력이 늘어남 |
+| 노드 확장 | Karpenter | Cluster Autoscaler | 노드그룹 없이 인스턴스 유형 선택 ↔ IAM·SQS·서브넷 태그 등 설정 요소가 많음 |
+| Ingress | Traefik(IngressRoute, Middleware) | ALB Ingress | RateLimit/IP AllowList를 CRD로 관리 ↔ NLB 뒤 원본 IP 보존 이슈 |
+| 데이터 | 클러스터 내부 MariaDB/Redis | RDS, ElastiCache | 비용 절감·학습 목적 ↔ 백업/HA/페일오버 직접 책임 |
+
+상세 비교와 사후 분석은 [docs/engineering-decisions.md](docs/engineering-decisions.md).
+
+## 4. 기능·검증 상태
+
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| Terraform VPC/EKS/Karpenter/ArgoCD/Traefik/cert-manager | 구현·실제 apply 이력 있음 | 과거 커밋된 tfstate에 EKS·NAT·노드그룹 리소스 기록(현재 클러스터 존재 여부는 미확인) |
+| GitHub Actions → ECR → ArgoCD | 운영(실행 기록 있음) | Actions 174회 실행, 최근 100건 중 CD 39/40 성공 |
+| HPA + Karpenter | 구현·부하 테스트 중 동작 확인(정성) | [troubleshooting #2, #3](docs/troubleshooting.md) |
+| Prometheus/Grafana/Alertmanager→Slack, Loki/Promtail | 구현 | PR #6(target UP, 메트릭 조회 확인), PR #8 |
+| Traefik HTTPS·RateLimit·IP AllowList | 구현·동작 확인 | PR #9(429, 403 응답 확인) |
+| k6 부하 테스트 | 스크립트 구현, **결과 수치 미기록** | [`load-test/k6-ramp-test.js`](load-test/k6-ramp-test.js) |
+| Spot 인스턴스 중단 대응 | **불완전** — SQS 큐만 생성, EventBridge 규칙·SQS 권한 없음 | [docs/reliability.md](docs/reliability.md#spot-중단-대응) |
+| Helm 환경별 values(dev/prod) | 파일만 존재, **ArgoCD는 `values.yaml`만 사용** | [`commerce-app.yaml`](argocd/apps/helm/commerce-app.yaml) |
+| SLI/SLO | **SLO 미정의**, 알림 임계값(5xx>5%, p95>200ms)만 존재 | [docs/reliability.md](docs/reliability.md) |
+| RDS Read Replica, Redis 장애·Replica 지연 시나리오 | **미구현·미수행** | — |
+| 신규 노드 등록 실패 | **원인 범위 축소까지, 해결 미검증** | [troubleshooting #1](docs/troubleshooting.md) |
+
+## 5. CI/CD 및 운영 자동화
+
+- **CI** (`ci.yml`): `./gradlew build`(단위 테스트 포함) → Docker 빌드 → `helm lint` + **API 워크로드 렌더링 가드**.
+- **CD** (`cd.yml`): 브랜치별 `concurrency` 직렬화 → 빌드·테스트 → ECR push → `api.image.tag`만 치환 후 커밋(`[skip ci]` + `paths-ignore`로 루프 방지).
+- **Teardown** (`destroy-first.sh`): Kubernetes 컨트롤러가 만든 NLB/ENI를 먼저 정리한 뒤 `terraform destroy`.
+
+## 6. 보안·비용 요약
+
+- Secret은 Helm에 평문으로 두지 않고 `existingSecret`으로 참조, Slack webhook은 `api_url_file`로 Secret 마운트.
+- `/actuator` 외부 차단, health 상세는 `when-authorized`, 메트릭 라벨 cardinality 제한.
+- 비용: NAT Gateway 1개(single NAT), t3 계열, Spot 허용, 데이터 계층 클러스터 내부 운영. 단, single NAT는 AZ 장애 시 SPOF.
+- 남은 과제(OIDC 전환, IRSA 최소 권한, remote state 등): [docs/security.md](docs/security.md), [docs/cost-optimization.md](docs/cost-optimization.md)
+
+## 7. 테스트·검증
 
 ```bash
-kubectl create secret generic commerce-db-secret \
-  --namespace commerce \
-  --from-literal=mariadb-root-password=<YOUR_PASSWORD_HERE>
+./gradlew build                 # 단위/슬라이스 테스트 7건 (DB·Redis 불필요)
+./gradlew integrationTest       # contextLoads: MariaDB/Redis 필요 (docker compose up 후)
+helm lint helm-chart/commerce-api -f helm-chart/commerce-api/values.yaml
+helm template commerce helm-chart/commerce-api -f helm-chart/commerce-api/values.yaml | grep -E 'name: api-(deploy|svc|hpa)'
 ```
 
-### Redis (Bitnami Redis 19.6.4)
+검증 결과와 미검증 항목: [docs/validation.md](docs/validation.md)
 
-- Secret: `commerce-redis-secret` (namespace: `commerce`)
-- key: `redis-password` (`auth.existingSecretPasswordKey`로 key 이름 지정)
-
-```bash
-kubectl create secret generic commerce-redis-secret \
-  --namespace commerce \
-  --from-literal=redis-password=<YOUR_PASSWORD_HERE>
-```
-
-### Grafana (kube-prometheus-stack)
-
-- Secret: `grafana-admin-secret` (namespace: `monitoring`)
-- keys: `admin-user`, `admin-password`
-
-```bash
-kubectl create secret generic grafana-admin-secret \
-  --namespace monitoring \
-  --from-literal=admin-user=<YOUR_ADMIN_USERNAME> \
-  --from-literal=admin-password=<YOUR_PASSWORD_HERE>
-```
-
-Kubernetes Secret은 namespace-scoped 리소스입니다. Spring Boot API와 Redis가 같은 `commerce` namespace에 있어, `commerce-redis-secret` 하나를 API와 Redis 양쪽에서 함께 참조합니다.
-
-> `commerce-load-test` Application을 함께 배포하는 경우, `load-test` namespace에 별도의 DB Secret이 필요합니다.
-
-```bash
-kubectl create secret generic load-test-db-secret \
-  --namespace load-test \
-  --from-literal=mariadb-root-password=<YOUR_PASSWORD_HERE>
-```
-
-## 로컬 개발
-
-`docker-compose.yaml`은 MariaDB + Spring Boot API 컨테이너만 구성되어 있습니다(Redis는 포함되어 있지 않습니다).
-
-1. `.env.example`을 `.env`로 복사
-2. `.env`에 `MARIADB_ROOT_PASSWORD` 값 입력
-3. `docker compose up` 실행
-
-`docker-compose.yaml`에서는 이 값을 아래 두 곳에 동일하게 전달합니다.
-
-- MariaDB 컨테이너의 `MYSQL_ROOT_PASSWORD`
-- Spring Boot API의 `SPRING_DATASOURCE_PASSWORD` (API가 MariaDB에 root로 접속하는 구조라 같은 값을 사용합니다)
-
-## 디렉토리 구조
-
-```
-.
-├── .github/workflows/       # CI(ci.yml), CD(cd.yml) — GitHub Actions
-├── src/main/java/...        # Spring Boot 애플리케이션 (Controller/Service/Repository/설정)
-├── terraform/
-│   ├── 00-module/           # 실제 사용 중인 IaC: VPC/EKS/Karpenter/ArgoCD/cert-manager/Traefik 모듈 구성
-│   └── 01-no-module/        # 모듈화 이전의 초기 버전(EKS/VPC를 모듈 없이 직접 정의)
-├── helm-chart/
-│   └── commerce-api/        # 애플리케이션 Helm 차트 (mariadb 서브차트 포함, values.yaml/values.dev.yaml/values.prod.yaml/values.load-test.yaml)
-├── argocd/
-│   ├── apps/helm/           # ArgoCD Application 정의 (commerce, commerce-load-test, monitoring, loki, promtail, redis)
-│   └── values/              # 각 Application이 참조하는 Helm values
-├── clusterissuers/          # cert-manager ClusterIssuer(prod/staging)
-├── karpenter/               # NodePool, EC2NodeClass 등 Karpenter 리소스
-├── load-test/               # k6 부하테스트 스크립트와 전용 네임스페이스/워크로드 매니페스트
-├── Dockerfile                # 3-stage 빌드(build → test → run)
-├── docker-compose.yaml       # 로컬 개발용 MariaDB + API 컨테이너
-└── .env.example              # 로컬 개발용 환경변수 예시
-```
-
-## 실행 방법
-
-현재 bootstrap 과정에서 namespace 생성, Secret 생성, ArgoCD Application 등록은 수동 단계로 남아 있습니다.
+## 8. 실행 방법
 
 ### Local
+```bash
+cp .env.example .env            # MARIADB_ROOT_PASSWORD 입력
+docker compose up               # MariaDB + API (Redis 미포함 → /dbz 캐시는 동작하지 않음)
+```
 
-`.env.example` → `.env` → `docker compose up` (자세한 내용은 위 [로컬 개발](#로컬-개발) 참고)
+### AWS / EKS (유료 리소스 생성 — EKS·NAT·NLB 시간당 과금)
+1. `terraform/00-module`에서 `terraform init && terraform apply`
+2. namespace 생성: `commerce`, `monitoring`, `logging`, `load-test`
+3. Secret 생성: `commerce-db-secret`(`mariadb-root-password`), `commerce-redis-secret`(`redis-password`), `grafana-admin-secret`(`admin-user`,`admin-password`), `alertmanager-slack-webhook`(`SLACK_WEBHOOK_URL`), `load-test-db-secret`
+4. `kubectl apply -f karpenter/ -f clusterissuers/ -f argocd/apps/helm/`
+5. 정리: `terraform/00-module/destroy-first.sh`(VPC_ID 수정 후)
 
-### AWS / EKS
+> 본인 계정으로 재현하려면 `values*.yaml`의 ECR repository, `traefik-ingressroute.yaml`·`certificate.yaml`·`values.yaml`의 도메인, ArgoCD Application의 `repoURL`을 바꿔야 합니다.
 
-1. `terraform/00-module`에서 `terraform apply`
-   - EKS, VPC, Karpenter, ArgoCD, cert-manager, Traefik 등 기반 인프라 구성
-2. Application이 사용할 namespace 사전 생성
-   ```bash
-   kubectl create namespace commerce
-   kubectl create namespace monitoring
-   kubectl create namespace logging
-   kubectl create namespace load-test
-   ```
-3. [Secret 관리](#secret-관리)의 명령으로 기본 Secret 3종과 load-test DB Secret 생성 (`commerce-db-secret`, `commerce-redis-secret` → `commerce`, `grafana-admin-secret` → `monitoring`, `load-test-db-secret` → `load-test`)
-4. `argocd/apps/helm/*.yaml`의 Application 6개 등록
-   ```bash
-   kubectl apply -f argocd/apps/helm/
-   ```
-5. ArgoCD가 각 Application을 sync하며 배포 (namespace와 Secret이 이미 준비되어 있어 정상적으로 기동됩니다)
+## 9. 한계와 개선 방향
 
-## 트러블슈팅
+- Terraform local state → S3 backend + DynamoDB/S3 lock
+- CD의 장기 AWS Access Key → GitHub OIDC + 최소 권한 IAM Role
+- Spot 중단 처리 완성(EventBridge → SQS, 컨트롤러 SQS 권한)
+- 데이터 계층 백업(MariaDB 덤프/EBS 스냅샷)과 복구 리허설, SLO·Error Budget 정의, k6 결과 저장
+- ArgoCD bootstrap(App of Apps), Secret 관리(External Secrets/SOPS) 자동화
 
-커밋 히스토리와 실제 운영 중 겪은 문제 해결 사례입니다.
+## 디렉터리
 
-**1. Karpenter가 생성한 EC2가 Node로 등록되지 않음**
-
-- 부하 테스트 중 기존 Node가 `Too many pods` 상태가 되어 Karpenter가 새 EC2를 생성했으나, 해당 EC2가 Kubernetes Node로 등록되지 않음
-- IAM/access entry를 먼저 확인했으나 이상 없음 → EC2 console log에서 network interface(`ens5`)가 configuring 상태에 머무르는 것을 확인
-- EC2 생성 성공과 Node registration 성공이 별개 단계임을 확인하고, 원인 확인 범위를 Karpenter 설정에서 private subnet 네트워크 경로 쪽으로 좁힘
-- 해결까지 검증하지는 못했고, 네트워크 경로로 원인 범위를 좁힌 상태입니다.
-
-**2. Pod Pending / `Too many pods`**
-
-- Node의 CPU/메모리는 여유가 있는데도 `Too many pods` 이벤트 발생
-- EKS는 instance type과 ENI 구성에 따라 Node당 스케줄 가능한 Pod 수(`maxPods`)가 제한됨을 확인
-- instance type과 kubelet `maxPods` 설정을 조정
-
-**3. HPA는 동작하지만 Node는 확장되지 않음**
-
-- HPA로 Pod replica는 늘어나는데 Karpenter가 새 Node를 만들지 않음
-- Karpenter는 실제 CPU 사용률이 아니라 Pod의 `resource requests` 기준으로 스케줄 가능 여부를 판단한다는 점을 확인
-- requests가 낮게 설정되어 있어 기존 Node에도 배치 가능하다고 판단된 것이 원인 → requests를 실제 사용량에 맞게 조정
-
-**4. Prometheus Target DOWN**
-
-- `/actuator/prometheus` scrape가 실패
-- 배포된 Docker 이미지와 최신 애플리케이션 코드가 일치하지 않음을 확인
-- image tag를 수정
-
-**5. `terraform destroy` 시 VPC/Subnet 삭제 실패**
-
-- Kubernetes controller(AWS Load Balancer Controller)가 생성한 NLB/ENI 등 AWS 리소스가 Terraform state 밖에 남아 있어 VPC/Subnet 삭제가 막힘
-- Terraform이 관리하는 리소스와 Kubernetes controller가 직접 만든 AWS 리소스를 구분
-- Kubernetes 리소스 정리 → Kubernetes controller가 만든 AWS 리소스 제거 확인 → `terraform destroy` 순서로 teardown 흐름을 `destroy-first.sh`에 구성
-
-**6. Helm provider v3 문법 변경 + ALB webhook readiness**
-
-- ArgoCD 설치 과정에서 실패 발생
-- AWS Load Balancer Controller의 webhook Service는 생성되었지만 endpoint가 아직 준비되지 않은 상태였음을 확인
-- 리소스가 Created 상태인 것과 Ready 상태인 것이 같은 의미가 아님을 확인
-- `depends_on`, `wait`, `timeout`으로 `helm_release.argocd`가 `aws_load_balancer_controller` 이후, 준비 완료까지 기다리도록 순서를 보장
-
-**기타 개선 사례**
-
-- ACME 서버 URL/필드명 오류로 `ClusterIssuer` 인증서 발급 실패 → 수정, 이후 Let's Encrypt staging → production(`letsencrypt-prod`) 전환
-- IngressRoute의 포트/TLS secret 이름이 실제 리소스와 불일치 → 정정
-- `PrometheusRule`/`loki-values.yaml` YAML 문법 오류 → 수정
-- Alertmanager 라우팅에 매칭되지 않는 알림에 대한 기본 리시버 부재 → `null` 리시버 추가, 이후 라우팅 단순화
-- Slack Webhook URL을 매니페스트에 직접 넣지 않고 Secret 파일에서 읽도록 변경
-- ArgoCD 기본 동기화 옵션으로 CRD 업데이트가 반영되지 않음 → `ServerSideApply` 옵션 활성화
-- Promtail의 로그 경로 relabeling 설정 오류 → 수정
-- Redis persistence `storageClass` 미지정으로 볼륨 프로비저닝 실패 → `gp3`로 명시
-- Bitnami의 Docker Hub 이미지 배포 정책 변경으로 기존 태그 pull 불가 → `bitnamilegacy` 리포지토리로 전환
-- load-test Helm 차트의 템플릿 문법 오류, nil pointer 오류, 프로브 지연시간 부족, HPA 반응 지연, prod 리소스 값 혼입 등을 수정
-- EKS 노드 AMI 계열 지원 종료에 대응해 AL2023으로 전환
-- AWS 계정 전환 후 기존 ECR 경로로 이미지를 pull할 수 없음 → 새 계정 ECR 경로로 수정
-- `dev` 브랜치 병합 과정에서 `values.yaml`에 conflict marker가 반복적으로 남는 문제 → 정리
-
-## 한계 및 다음 개선 방향
-
-- **Terraform state**: 현재 local state 구조로 진행했습니다. 협업 환경에서는 state 공유·유실·동시 수정 문제를 관리하기 위해 remote backend와 locking 구조를 적용할 수 있습니다.
-- **ArgoCD bootstrap**: 현재 namespace 생성, Secret 생성, Application 등록 중 일부가 수동 단계로 남아 있습니다. 향후 이 bootstrap 과정을 자동화해 초기 구축 절차를 줄일 수 있습니다.
+```
+.github/workflows/   CI, CD
+src/                 Spring Boot API + 테스트
+terraform/00-module  실제 사용 IaC (VPC, EKS, Karpenter, ArgoCD, Traefik, cert-manager)
+terraform/01-no-module  모듈화 이전 초기 버전(참고용)
+helm-chart/commerce-api 앱 차트(+ MariaDB 서브차트, load-test 모드)
+argocd/              Application 정의와 values
+karpenter/ clusterissuers/ load-test/
+docs/                아키텍처·의사결정·장애·신뢰성·보안·비용·검증 문서
+```

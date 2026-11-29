@@ -41,17 +41,21 @@ spec:
             summary: "commerce-api p95 latency > 200ms"
             description: "최근 5분간 p95 latency가 200ms를 초과했습니다."
 
+        # Redis는 commerce namespace에 배포되고 redis-exporter(metrics)는 꺼져 있어
+        # 기존 up{namespace="redis"} 조건은 항상 비어 있었습니다(알림 미발생).
+        # kube-prometheus-stack의 kube-state-metrics 지표로 Ready 레플리카를 확인합니다.
         - alert: RedisDown
           expr: |
-            up{namespace="redis"} == 0
+            kube_statefulset_status_replicas_ready{namespace="commerce", statefulset="redis-master"} < 1
           for: 2m
           labels:
             severity: critical
             service: redis
           annotations:
             summary: "Redis is down"
-            description: "Redis 타겟 scrape가 실패했습니다."
-            
+            description: "Redis master StatefulSet의 Ready 레플리카가 0입니다."
+        {{- if and .Values.prometheusRule.testAlert .Values.prometheusRule.testAlert.enabled }}
+
         - alert: slackSendTest
           expr: vector(1)
           for: 1m
@@ -60,4 +64,5 @@ spec:
           annotations:
             summary: "Test alert"
             description: "Slack webhook test"
+        {{- end }}
 {{- end }}

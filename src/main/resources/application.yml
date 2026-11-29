@@ -24,6 +24,8 @@ spring:
       redis:
         time-to-live: 60s
         cache-null-values: false
+        # Micrometer cache_gets_total{result="hit|miss"} 등 캐시 통계 노출
+        enable-statistics: true
     data:
       redis:
         host: redis-master #실제서비스이름으로 변경예정 kubectl get svc -n commerce
@@ -37,4 +39,5 @@ management:
         include: health, info, prometheus
   endpoint:
     health:
-      show-details: always 
+      # 상세(DB/Redis 연결 정보 등)는 인증된 요청에만 노출합니다. 외부 경로(/actuator)는 IngressRoute에서도 차단합니다.
+      show-details: when-authorized

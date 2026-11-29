@@ -26,13 +26,16 @@ spec:
   entryPoints:
     - websecure
   routes:
-    - match: Host(`commerce.example.com`)
+    - match: Host(`commerce.example.com`) && !PathPrefix(`/actuator`)
       kind: Rule
       middlewares:
         - name: api-ratelimit
           namespace: commerce
-            #- name: office-only
-            #namespace: commerce
+        # traefik.officeAllowList를 지정한 경우에만 office-only 미들웨어를 적용합니다.
+        {{- if .Values.traefik.officeAllowList }}
+        - name: office-only
+          namespace: commerce
+        {{- end }}
       services:
         - name: api-svc
           port: 80

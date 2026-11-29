@@ -41,5 +41,19 @@ dependencies {
 }
 
 tasks.named('test') {
-	useJUnitPlatform()
+	// 기본 test는 외부 의존성(DB/Redis) 없이 실행되는 단위/슬라이스 테스트만 수행합니다.
+	useJUnitPlatform {
+		excludeTags 'integration'
+	}
+}
+
+// DB/Redis가 준비된 환경에서만 실행하는 통합 테스트
+tasks.register('integrationTest', Test) {
+	description = 'Runs tests tagged with integration (requires MariaDB/Redis).'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'integration'
+	}
 }

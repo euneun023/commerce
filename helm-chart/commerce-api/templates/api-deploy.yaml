@@ -5,7 +5,10 @@ kind: Deployment
 metadata:
   name: api-deploy
 spec:
+  {{- /* HPA가 켜져 있으면 replicas를 비워 두어 ArgoCD selfHeal이 HPA가 조정한 값을 되돌리지 않게 합니다. */}}
+  {{- if not .Values.api.autoscaling.enabled }}
   replicas: {{ .Values.api.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       app: commerce-api

@@ -8,6 +8,10 @@ on:
   pull_request:
     branches:
       - dev
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   test-and-build:
@@ -21,14 +25,40 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Run tests
-        run: ./gradlew build -x test
+      # 단위/슬라이스 테스트(DB·Redis 불필요)를 실행합니다.
+      # DB가 필요한 contextLoads는 @Tag("integration")으로 분리되어 ./gradlew integrationTest로 실행합니다.
+      - name: Build and run unit tests
+        run: ./gradlew build
 
       - name: Set image tag
         run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> $GITHUB_ENV
 
       - name: Docker build (no push)
-        run: docker build -t commerce-api:$IMAGE_TAG . 
+        run: docker build -t commerce-api:$IMAGE_TAG .
+
+  helm-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Lint chart (app / load-test)
+        working-directory: helm-chart/commerce-api
+        run: |
+          helm lint . -f values.yaml
+          helm lint . -f values.yaml -f values.load-test.yaml
+      # 2026-04 회귀(api.enabled 누락 → api-deploy 미렌더링 → ArgoCD prune)를 재발 방지합니다.
+      - name: Guard - main app must render API workloads
+        working-directory: helm-chart/commerce-api
+        run: |
+          out=$(helm template commerce . -f values.yaml)
+          for r in "kind: Deployment" "name: api-deploy" "name: api-svc" "name: api-hpa"; do
+            echo "$out" | grep -q "$r" || { echo "::error::missing rendered resource: $r"; exit 1; }
+          done
