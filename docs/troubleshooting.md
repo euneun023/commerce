@@ -39,7 +39,7 @@
 | 증상 | 노드 CPU·메모리 여유가 있는데 Pod Pending, 이벤트 `0/N nodes are available: Too many pods` |
 | 초기 가설 | 리소스 부족 → `kubectl describe node`의 Allocatable 대비 requests 합이 여유 있음을 확인하고 배제 |
 | 원인 | EKS VPC CNI는 Pod마다 VPC IP를 할당. 기본 모드에서 Node당 Pod 수 = `ENI 수 × (ENI당 IP − 1) + 2`. t3.medium은 ENI 3 × IP 6 → **17개**. 모니터링 스택·DaemonSet·애드온만으로 상한에 근접 |
-| 해결 | VPC CNI `ENABLE_PREFIX_DELEGATION=true`(ENI 슬롯당 /28 prefix = IP 16개), `WARM_PREFIX_TARGET=1`, AL2023 nodeadm `kubelet.config.maxPods: 110` (커밋 `d105588`, `terraform/00-module/eks.tf`) |
+| 해결 | VPC CNI `ENABLE_PREFIX_DELEGATION=true`(ENI 슬롯당 /28 prefix = IP 16개), `WARM_PREFIX_TARGET=1`, AL2023 nodeadm `kubelet.config.maxPods: 110` (커밋 `2cdac3a`, `terraform/00-module/eks.tf`) |
 | 재검증 | 이후 부하 테스트에서 동일 이벤트가 기록되지 않음(정성적, 수치 기록 없음) |
 | 남은 위험 | `maxPods: 110`은 t3.medium의 CPU/메모리로 실제 110개를 수용한다는 뜻이 아님 → requests 기반 스케줄링이 실질 상한. prefix 위임은 서브넷에 연속 /28 블록이 필요하므로 /24 서브넷에서 단편화 시 할당 실패 가능. Karpenter 노드는 NodeClass에 `kubelet.maxPods`가 없어 **관리형 노드그룹과 설정이 다를 수 있음**(미확인) |
 
@@ -51,7 +51,7 @@
 |---|---|
 | 증상 | HPA가 replicas를 증가시켰지만 Karpenter가 새 노드를 만들지 않음, 기존 노드 CPU는 포화 |
 | 원인 | Karpenter·스케줄러는 **실제 사용량이 아닌 requests**로 배치 가능 여부를 계산. requests가 낮아 기존 노드에 "들어간다"고 판단 → 새 Pod가 과밀 배치 |
-| 해결 | requests를 관측 사용량에 맞춰 상향(load-test 차트 커밋 `31a5419`~`5f222cd`) |
+| 해결 | requests를 관측 사용량에 맞춰 상향(load-test 차트 커밋 `3fd37fa`~`3b097e6`) |
 | 재발 방지 | requests/limits를 VPA recommender 또는 Prometheus `container_cpu_usage_seconds_total` p95 기반으로 주기 점검(미구현) |
 
 ---
@@ -86,7 +86,7 @@
 |---|---|
 | 증상(추정) | `commerce` Application 동기화 후 `api-deploy`, `api-svc`, `api-hpa`가 클러스터에서 사라짐 |
 | 확인 | `helm template commerce helm-chart/commerce-api -f values.yaml` 결과에 Deployment/Service/HPA가 **0건** |
-| 원인 | 커밋 `31a5419`(2026-04-16)에서 load-test 모드를 위해 템플릿에 `{{- if .Values.api.enabled }}` 조건을 추가했지만, 기본 `values.yaml`에는 `api.enabled` 키가 없음 → nil = false. ArgoCD `prune: true`가 기존 리소스를 삭제 |
+| 원인 | 커밋 `3fd37fa`(2026-04-16)에서 load-test 모드를 위해 템플릿에 `{{- if .Values.api.enabled }}` 조건을 추가했지만, 기본 `values.yaml`에는 `api.enabled` 키가 없음 → nil = false. ArgoCD `prune: true`가 기존 리소스를 삭제 |
 | 해결 | `values.yaml`에 `api.enabled: true` 추가 |
 | 재검증 | 수정 후 렌더링 결과에 `api-deploy`, `api-svc`, `api-hpa` 생성 확인, load-test 렌더링 결과는 변경 없음 |
 | 재발 방지 | CI `helm-validate` 잡에 "메인 앱은 API 워크로드를 반드시 렌더링한다" 가드 추가 |

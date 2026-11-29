@@ -24,6 +24,9 @@ env:
 
 jobs:
   build-push-and-update:
+    # 포트폴리오 공개 저장소에서는 기본 비활성화합니다.
+    # 실제 AWS 계정에 재현할 때 저장소 변수 ENABLE_CD=true 와 필요한 Secrets 를 설정하세요.
+    if: ${{ vars.ENABLE_CD == 'true' }}
     runs-on: ubuntu-latest
 
     steps:

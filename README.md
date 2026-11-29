@@ -104,7 +104,7 @@ flowchart LR
 ## 5. CI/CD 및 운영 자동화
 
 - **CI** (`ci.yml`): `./gradlew build`(단위 테스트 포함) → Docker 빌드 → `helm lint` + **API 워크로드 렌더링 가드**.
-- **CD** (`cd.yml`): 브랜치별 `concurrency` 직렬화 → 빌드·테스트 → ECR push → `api.image.tag`만 치환 후 커밋(`[skip ci]` + `paths-ignore`로 루프 방지).
+- **CD** (`cd.yml`): (공개 저장소에서는 저장소 변수 `ENABLE_CD=true`일 때만 실행) 브랜치별 `concurrency` 직렬화 → 빌드·테스트 → ECR push → `api.image.tag`만 치환 후 커밋(`[skip ci]` + `paths-ignore`로 루프 방지).
 - **Teardown** (`destroy-first.sh`): Kubernetes 컨트롤러가 만든 NLB/ENI를 먼저 정리한 뒤 `terraform destroy`.
 
 ## 6. 보안·비용 요약
@@ -140,6 +140,11 @@ docker compose up               # MariaDB + API (Redis 미포함 → /dbz 캐시
 4. `kubectl apply -f karpenter/ -f clusterissuers/ -f argocd/apps/helm/`
 5. 정리: `terraform/00-module/destroy-first.sh`(VPC_ID 수정 후)
 
+> **저장소 이력 안내** — 공개 전에 Git 이력 전체를 정리했습니다. Terraform state·로컬 Secret 매니페스트·에디터 스왑 파일·실수로 커밋된 바이너리는 이력에서 제거하고,
+> 비밀번호 값·AWS 계정 ID·OIDC ID·공인 IP·개인 이메일은 `<REDACTED>` 등 플레이스홀더로, 운영 도메인은 `commerce.example.com`으로 바꿨습니다.
+> 커밋 날짜·메시지·작성자 이름·브랜치·병합 구조는 유지했고(작성자 이메일만 비공개 주소로 변경) 커밋 해시는 원본과 다릅니다.
+> 문서의 커밋 해시는 이 저장소 기준으로 갱신했습니다. GitHub Actions 실행 기록과 PR 번호는 원본(비공개 보관) 기준입니다.
+>
 > 본인 계정으로 재현하려면 `values*.yaml`의 ECR repository, `traefik-ingressroute.yaml`·`certificate.yaml`·`values.yaml`의 도메인, ArgoCD Application의 `repoURL`을 바꿔야 합니다.
 
 ## 9. 한계와 개선 방향
