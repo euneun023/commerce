@@ -7,7 +7,7 @@
 
 | # | 화면 | 시기 | 확인한 사실 | 관련 기록 |
 |---|---|---|---|---|
-| 1 | [GitHub Actions CD 성공](#1-github-actions-cd-성공) | 2026-03-03 | `build-push-and-update` job 성공: 테스트 → ECR 로그인 → 이미지 빌드·푸시 → values 태그 갱신 → 커밋·푸시 | 커밋 `97f9a26`(원본 `34c4d37`), [CI/CD 흐름](architecture.md#4-gitops) |
+| 1 | [GitHub Actions CD 성공](#1-github-actions-cd-성공) | 2026-03-03 | `build-push-and-update` job 성공: 빌드(당시 `./gradlew build -x test`, **테스트 제외**) → ECR 로그인 → 이미지 빌드·푸시 → values 태그 갱신 → 커밋·푸시 | 커밋 `97f9a26`(원본 `34c4d37`), [CI/CD 흐름](architecture.md#4-gitops) |
 | 2 | [ECR 이미지 업로드](#2-ecr-이미지-업로드) | 2026-03-03 | 커밋 SHA 7자리(`34c4d37`) 태그로 이미지 저장 | 같은 실행 |
 | 3 | [이미지 태그 자동 커밋](#3-이미지-태그-자동-커밋) | 2026-03-03 | `github-actions[bot]`이 Helm values의 `image.tag`를 같은 SHA로 바꾸고 `[skip ci]`로 커밋 | [ADR-2](engineering-decisions.md#adr-2-gitopsargocd--이미지-태그-커밋) |
 | 4 | [ArgoCD 애플리케이션 Healthy/Synced](#4-argocd-애플리케이션-healthysynced) | 2026-03-19 | `commerce`(Helm 차트)와 `monitoring`(kube-prometheus-stack) 둘 다 Healthy·Synced | 커밋 `bd92619`, [사례 5](troubleshooting.md#5-argocd에서-모니터링-스택-배포가-admission-hook-단계에서-멈춤-기록일부-추정) |
@@ -20,6 +20,8 @@
 
 ## 1. GitHub Actions CD 성공
 ![GitHub Actions CD 성공](evidence/images/01-github-actions-cd-success.png)
+
+> 정정: 단계 이름은 `Run tests`이지만 당시 CD는 `./gradlew build -x test`로 **테스트를 실행하지 않았습니다**(커밋 `97f9a26`). 이 화면이 증명하는 것은 빌드·ECR 푸시·태그 커밋의 자동화이며, 테스트 통과가 아닙니다. 테스트 분리와 CI 반영은 [ADR-6](engineering-decisions.md#adr-6-테스트-계층-분리)을 참고하세요.
 
 ## 2. ECR 이미지 업로드
 ![ECR 이미지 업로드](evidence/images/02-ecr-image-pushed.png)

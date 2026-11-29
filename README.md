@@ -1,16 +1,16 @@
 # commerce — AWS EKS 인프라 구축과 GitOps 운영 자동화
 
 > Spring Boot API 하나를 **Terraform으로 만든 AWS EKS**에 **GitHub Actions → ECR → ArgoCD(GitOps)** 로 배포하고,
-> 오토스케일링(HPA·Karpenter)·관측(Prometheus·Grafana·Loki)·HTTPS(Traefik·cert-manager)까지 직접 구축하며 겪은 장애를 분석·기록한 개인 인프라 프로젝트입니다.
+> 오토스케일링(HPA·Karpenter)·관측(Prometheus·Grafana·Loki)·HTTPS(Traefik·cert-manager)까지 구축하며 겪은 장애를 분석·기록한 개인 인프라 프로젝트입니다. 초기 구축부터 AI 코딩 도구를 활용했습니다.
 
-- **기간**: 2026.01 ~ 2026.08 구축·운영 실습(클러스터는 종료 후 삭제) · 2026.11 AI를 활용한 코드 검토·개선
-- **형태**: 개인 프로젝트 — 주차별 멘토링 과제를 바탕으로 설계·구축·장애 분석을 직접 수행
+- **기간**: 2026.01 ~ 2026.08 구축·운영 실습(클러스터는 종료 후 삭제) · 2026.11 코드 검토·개선·문서 정리
+- **형태**: 개인 프로젝트 — 주차별 멘토링 과제를 바탕으로 진행. 구축 단계부터 AI 코딩 도구를 활용했고, 설계·기술 선정·구축·장애 분석·실행 검증은 본인이 수행
 - **담당**: 전 범위 — Terraform(VPC/EKS/애드온), Helm 차트, CI/CD, ArgoCD, 오토스케일링, 관측, Ingress/TLS, 트러블슈팅
 
 ## 핵심 역량과 검증된 결과
 
 - **인프라 코드화** — VPC(2AZ, Public/Private)·EKS·Karpenter·ArgoCD·Traefik·cert-manager를 Terraform 한 번에 구성 · [`terraform/00-module`](terraform/00-module)
-- **배포 자동화** — push → 테스트·이미지 빌드 → ECR → values 태그 자동 커밋 → ArgoCD 동기화 · [Actions 성공 화면](docs/evidence.md#1-github-actions-cd-성공) · [태그 자동 커밋](docs/evidence.md#3-이미지-태그-자동-커밋)
+- **배포 자동화** — push → 빌드(2026-03-03 증빙 당시 CD는 테스트 제외)·이미지 빌드 → ECR → values 태그 자동 커밋 → ArgoCD 동기화 · [Actions 성공 화면](docs/evidence.md#1-github-actions-cd-성공) · [태그 자동 커밋](docs/evidence.md#3-이미지-태그-자동-커밋)
 - **관측** — 커스텀 메트릭 → ServiceMonitor → Prometheus → Grafana, Slack 알림 · [Target UP](docs/evidence.md#6-prometheus-target-up) · [Grafana](docs/evidence.md#8-grafana-경로별-요청-그래프)
 - **장애 분석** — 증상 → 가설 → 근거 → 배제 → 원인 → 재검증 순서로 11건 기록(미해결 1건 포함) · [장애 사례](docs/troubleshooting.md)
 - **재발 방지** — Helm 렌더링 회귀를 찾아 CI 가드 추가, 단위 테스트 7건 · [사례 9](docs/troubleshooting.md#9-메인-api-리소스가-렌더링되지-않음-helm-기본값-누락-2026-11-검토에서-발견) · [CI](.github/workflows/ci.yml)
@@ -29,7 +29,7 @@ Prometheus Target이 DOWN·404였습니다. ① 클러스터에 예전 이미지
 
 <table>
 <tr>
-<td width="50%"><img src="docs/evidence/images/01-github-actions-cd-success.png" alt="GitHub Actions CD 성공"><br><sub>① CD 성공: 테스트 → ECR 푸시 → 태그 커밋 (2026-03-03)</sub></td>
+<td width="50%"><img src="docs/evidence/images/01-github-actions-cd-success.png" alt="GitHub Actions CD 성공"><br><sub>① CD 성공: 빌드(당시 테스트 제외 `-x test`) → ECR 푸시 → 태그 커밋 (2026-03-03)</sub></td>
 <td width="50%"><img src="docs/evidence/images/03-image-tag-auto-commit.png" alt="이미지 태그 자동 커밋"><br><sub>② 봇이 Helm values의 이미지 태그를 자동 커밋 (2026-03-03)</sub></td>
 </tr>
 <tr>
@@ -174,4 +174,4 @@ docs/                아키텍처·의사결정·장애·신뢰성·보안·비�
 > 본인 계정으로 재현하려면 `values*.yaml`의 ECR repository, `traefik-ingressroute.yaml`·`certificate.yaml`·`values.yaml`의 도메인, ArgoCD Application의 `repoURL`을 바꿔야 합니다.
 
 - **작성자 별칭**: 커밋 작성자 `dw2`, `ej`, `euffi773`, `euneun023`은 모두 본인입니다.
-- **AI 활용 구분**: 2026.01~08 커밋은 직접 구축한 기록입니다. 2026-11-29 커밋(`b483468`, 이후 문서 커밋)은 AI(Claude)로 코드를 검토하고, 회귀 원인 확인·테스트·문서 정리를 함께 진행한 결과입니다.
+- **AI 활용 구분**: 초기 구축(2026.01~08)에도 AI 코딩 도구를 활용했습니다. 설계·기술 선정·구축·장애 분석·실행 검증은 본인이 수행했고, 결과를 직접 실행해 확인한 기록이 커밋과 증빙입니다. 2026-11-29 커밋(`b483468`, 이후 문서 커밋)은 AI(Claude)로 코드를 검토하고 회귀 원인 확인·테스트·문서 정리를 함께 진행한 결과입니다.
